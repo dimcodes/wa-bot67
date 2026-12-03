@@ -1,11 +1,7 @@
-// !vid <link>  — unduh video HD (TikTok / Instagram, auto deteksi)
-// Alias lama: !ttvideo (TikTok), !ig (Instagram)
-
 import path from "node:path";
 import {
   UserErr,
   AbortErr,
-  isAborted,
   tmpDir,
   dlFile,
   dlFirst,
@@ -14,10 +10,8 @@ import {
   detectLink,
   resolveTt,
   resolveIg,
-  MAX_ALBUM,
 } from "./_shared.mjs";
 
-// Unduh video TikTok (HD). Bisa berupa video, slideshow foto, atau cadangan yt-dlp.
 async function ttVid(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, waVid, sendVid, sendImg } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh video...");
@@ -58,26 +52,18 @@ async function ttVid(ctx, sock, msg, link, sig) {
 
       if (res.images?.length) {
         const list = res.images.slice(0, 35);
-        let done = 0;
-        const files = await Promise.all(
-          list.map(async (u, i) => {
-            const f = await dlFile(
-              u,
-              path.join(dir, `img-${i}`),
-              res.headers,
-              undefined,
-              sig,
-            );
-            done++;
-            await tr.update(
-              20 + Math.round((done / list.length) * 70),
-              `${done}/${list.length} foto`,
-            );
-            return f;
-          }),
-        );
-        await tr.update(95, "mengirim");
-        for (const f of files) {
+        for (let i = 0; i < list.length; i++) {
+          const f = await dlFile(
+            list[i],
+            path.join(dir, `img-${i}`),
+            res.headers,
+            undefined,
+            sig,
+          );
+          await tr.update(
+            20 + Math.round(((i + 1) / list.length) * 75),
+            `${i + 1}/${list.length} foto`,
+          );
           await sendImg(sock, msg, f, (await mimeOf(f)) || "image/jpeg");
         }
         await tr.update(100, "selesai");
@@ -129,7 +115,6 @@ async function ttVid(ctx, sock, msg, link, sig) {
   }
 }
 
-// Unduh media Instagram (video/foto, bisa album).
 async function ig(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, waVid, sendVid, sendImg, reply } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh media Instagram...");
@@ -174,56 +159,43 @@ async function ig(ctx, sock, msg, link, sig) {
       }
 
       const total = res.urls.length;
-      let done = 0;
-      const downloaded = await Promise.all(
-        res.urls.map(async (u, i) => {
-          try {
-            const f = await dlFile(
-              u,
-              path.join(dir, `ig-${i}`),
-              { Referer: "https://www.instagram.com/" },
-              total === 1
-                ? (p) => tr.update(20 + Math.round(p * 0.65), "mengunduh")
-                : undefined,
-              sig,
-            );
-            done++;
-            if (total > 1) {
-              await tr.update(
-                20 + Math.round((done / total) * 65),
-                `${done}/${total} media`,
-              );
-            }
-            const t = await mimeOf(f);
-            if (!t) throw new Error("Format tidak dikenal");
-            return { f, t };
-          } catch (e) {
-            if (e instanceof AbortErr) throw e;
-            return { err: e };
-          }
-        }),
-      );
-
-      await tr.update(90, "mengirim");
       let sent = 0;
       let lastErr;
-      for (const [i, item] of downloaded.entries()) {
-        if (item.err) {
-          lastErr = item.err;
-          continue;
-        }
-        if (item.t === "video/mp4") {
-          await sendVid(
-            sock,
-            msg,
-            await waVid(item.f, dir, i, sig),
-            undefined,
+      for (let i = 0; i < total; i++) {
+        try {
+          const f = await dlFile(
+            res.urls[i],
+            path.join(dir, `ig-${i}`),
+            { Referer: "https://www.instagram.com/" },
+            total === 1
+              ? (p) => tr.update(20 + Math.round(p * 0.65), "mengunduh")
+              : undefined,
             sig,
           );
-        } else {
-          await sendImg(sock, msg, item.f, item.t);
+          if (total > 1) {
+            await tr.update(
+              20 + Math.round(((i + 1) / total) * 65),
+              `${i + 1}/${total} media`,
+            );
+          }
+          const t = await mimeOf(f);
+          if (!t) throw new Error("Format tidak dikenal");
+          if (t === "video/mp4") {
+            await sendVid(
+              sock,
+              msg,
+              await waVid(f, dir, i, sig),
+              undefined,
+              sig,
+            );
+          } else {
+            await sendImg(sock, msg, f, t);
+          }
+          sent++;
+        } catch (e) {
+          if (e instanceof AbortErr) throw e;
+          lastErr = e;
         }
-        sent++;
       }
 
       if (!sent) {
@@ -270,7 +242,6 @@ async function ig(ctx, sock, msg, link, sig) {
   }
 }
 
-// Unduh video YouTube (HD, dibatasi 720p agar RAM/ukuran WA aman).
 async function ytVid(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, waVid, sendVid } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh video YouTube...");
@@ -282,7 +253,6 @@ async function ytVid(ctx, sock, msg, link, sig) {
         false,
         (p) => tr.update(20 + Math.round(p * 0.7), "mengunduh"),
         sig,
-        { maxHeight: 720 },
       );
       await tr.update(90, "mengirim");
       for (const [i, f] of files.entries()) {
@@ -295,7 +265,6 @@ async function ytVid(ctx, sock, msg, link, sig) {
   }
 }
 
-// Router video HD fleksibel.
 async function vidHd(ctx, sock, msg, link, platform, sig) {
   if (platform === "tiktok") return ttVid(ctx, sock, msg, link, sig);
   if (platform === "instagram") return ig(ctx, sock, msg, link, sig);
@@ -307,14 +276,12 @@ async function vidHd(ctx, sock, msg, link, platform, sig) {
 
 export const commands = ["!vid", "!ttvideo", "!ig"];
 
-// Ekspos ig & ttVid supaya modul aud bisa pakai ig untuk fallback bila perlu.
 export { ttVid, ig };
 
 export function register(ctx) {
   return {
     commands,
     async prep(sock, msg, cmd, args, sig) {
-      // Alias lama dengan platform dipaksakan.
       if (cmd === "!ttvideo") {
         const link = await parseUrl(args, "tiktok.com", sig);
         if (!link) throw new UserErr("Format: !ttvideo <link TikTok>");
@@ -325,7 +292,6 @@ export function register(ctx) {
         if (!link) throw new UserErr("Format: !ig <link Instagram>");
         return () => ig(ctx, sock, msg, link, sig);
       }
-      // !vid fleksibel: deteksi platform dari link.
       const det = await detectLink(args, sig);
       if (!det) throw new UserErr("Format: !vid <link TikTok/Instagram>");
       return () => vidHd(ctx, sock, msg, det.link, det.platform, sig);

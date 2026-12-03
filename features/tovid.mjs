@@ -1,5 +1,3 @@
-// !tovid  — ubah stiker bergerak jadi video (reply stiker)
-
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { UserErr, isAborted, tmpDir, MAX_AUD_SEC } from "./_shared.mjs";
@@ -16,7 +14,7 @@ async function toVid(ctx, sock, msg, src, sig) {
   isAborted(sig);
   const buf = await retryDownload(() => downloadStickerSource(src.sticker));
   isAborted(sig);
-  const { rgba, w, h, frames, delays } = await decodeStk(buf);
+  let { rgba, w, h, frames, delays } = await decodeStk(buf);
 
   let aud = null;
   if (src.audio) {
@@ -42,7 +40,7 @@ async function toVid(ctx, sock, msg, src, sig) {
   }
 
   const totalMs = audMs || cycle * Math.max(1, Math.ceil(2000 / cycle));
-  const fps = 30;
+  const fps = 24;
 
   let last = { idx: -1, buf: null };
   const drawFrame = (idx) => {
@@ -75,8 +73,10 @@ async function toVid(ctx, sock, msg, src, sig) {
     if (aud) {
       const af = path.join(dir, "audio");
       await writeFile(af, aud);
-      const fmt = aud.toString("ascii", 0, 4) === "OggS" ? "ogg" : "mov";
-      audArgs.push("-protocol_whitelist", "file,pipe", "-f", fmt, "-i", af);
+      aud = null;
+      const fmt = audArgs.length ? "ogg" : "ogg";
+      void fmt;
+      audArgs.push("-protocol_whitelist", "file,pipe", "-i", af);
     }
     await pipeFrames(
       [
@@ -93,8 +93,8 @@ async function toVid(ctx, sock, msg, src, sig) {
         ...audArgs,
         "-map",
         "0:v:0",
-        ...(aud
-          ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+        ...(audArgs.length
+          ? ["-map", "1:a:0?", "-c:a", "aac", "-b:a", "128k", "-shortest"]
           : []),
         "-vf",
         "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=white",
@@ -103,7 +103,7 @@ async function toVid(ctx, sock, msg, src, sig) {
         "-preset",
         "veryfast",
         "-crf",
-        "18",
+        "20",
         "-pix_fmt",
         "yuv420p",
         "-t",
@@ -117,6 +117,8 @@ async function toVid(ctx, sock, msg, src, sig) {
       frameAt,
       sig,
     );
+    rgba = null;
+    last.buf = null;
     await sendVid(sock, msg, out, undefined, sig);
   });
 }

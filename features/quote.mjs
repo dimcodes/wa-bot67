@@ -1,25 +1,13 @@
-// !quote [teks | nama | @handle]  — kartu quote dengan foto profil WhatsApp pengirim.
-//
-// Cara pakai:
-//   !quote Ini kata-kata saya                     -> nama & handle otomatis dari pengirim WA
-//   !quote Teks saya | Nama Tampil | @handle      -> custom nama & handle
-//   !quote Teks saya | @handle                    -> custom handle saja
-//   (reply pesan teks) !quote                     -> pakai teks & profil pesan yang direply
-//   (reply foto) !quote Ini kata-kata saya        -> ambil foto dari pesan yang direply (abaikan caption/teks foto)
-
 import { UserErr, isAborted, fastFetch, UA } from "./_shared.mjs";
 
-// Ukuran kartu 1200x600 (rasio 2:1, lebih proporsional & tidak gepeng seperti 16:9).
-const CARD_W = 1200;
-const CARD_H = 600;
+const CARD_W = 960;
+const CARD_H = 480;
 const MAX_QUOTE_LEN = 260;
 
-// Layout & margin (1200x600).
-const PAD_X = 48;
-const PAD_Y = 44;
-const PHOTO_W = 530; // Sisi kiri (0..530), memudar ke hitam pekat di kanan.
-// Area hitam efektif di kanan mulai ~510 sampai 1152 (lebar ~642px), titik tengahnya ~835.
-const RIGHT_CENTER_X = 835;
+const PAD_X = 38;
+const PAD_Y = 35;
+const PHOTO_W = 424;
+const RIGHT_CENTER_X = 668;
 
 function wrapText(text, maxChars) {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -60,7 +48,6 @@ function getInitials(label) {
   return clean.slice(0, 2).toUpperCase();
 }
 
-// Cek apakah pesan yang direply berupa media/foto (bukan sekadar pesan teks).
 function getQuotedMediaInfo(quotedMessage) {
   if (!quotedMessage) return null;
   if (quotedMessage.imageMessage) {
@@ -75,7 +62,6 @@ function getQuotedMediaInfo(quotedMessage) {
   return null;
 }
 
-// Ambil buffer media dari pesan yang direply jika tersedia di ctx/sock.
 async function getQuotedMediaBuffer(ctx, sock, msg) {
   const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
   const mediaInfo = getQuotedMediaInfo(quoted);
@@ -97,7 +83,6 @@ async function getQuotedMediaBuffer(ctx, sock, msg) {
   return null;
 }
 
-// Ambil foto profil WhatsApp. Return Buffer atau null bila tidak ada.
 async function getProfilePic(sock, jid) {
   try {
     const url = await sock.profilePictureUrl(jid, "image");
@@ -116,7 +101,6 @@ async function getProfilePic(sock, jid) {
   }
 }
 
-// Fallback visual di sisi kiri bila tidak ada foto profil maupun foto yang direply.
 async function buildFallbackLeftLayer(sharp, label) {
   const initials = escXml(getInitials(label));
   const fallbackSvg = Buffer.from(
@@ -130,13 +114,13 @@ async function buildFallbackLeftLayer(sharp, label) {
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="${PHOTO_W}" height="${CARD_H}" fill="url(#bgGrad)"/>
-  <circle cx="${Math.round(PHOTO_W * 0.45)}" cy="${Math.round(CARD_H * 0.5)}" r="84" fill="#222222" stroke="#343434" stroke-width="2"/>
+  <circle cx="${Math.round(PHOTO_W * 0.45)}" cy="${Math.round(CARD_H * 0.5)}" r="68" fill="#222222" stroke="#343434" stroke-width="2"/>
   <text
     x="${Math.round(PHOTO_W * 0.45)}"
-    y="${Math.round(CARD_H * 0.5) + 18}"
+    y="${Math.round(CARD_H * 0.5) + 14}"
     text-anchor="middle"
     font-family="DejaVu Sans, Arial, Helvetica, sans-serif"
-    font-size="52"
+    font-size="42"
     font-weight="500"
     fill="#bdbdbd"
   >${initials}</text>
@@ -156,19 +140,17 @@ async function buildFallbackLeftLayer(sharp, label) {
     .toBuffer();
 }
 
-// Hitung ukuran font dan batas karakter per baris secara proporsional
-// agar memanfaatkan lebar ruang kanan tanpa menyentuh fade foto di kiri.
 function getTypography(quoteLen) {
   if (quoteLen <= 55) {
-    return { maxChars: 24, quoteFontSize: 48 };
+    return { maxChars: 24, quoteFontSize: 38 };
   }
   if (quoteLen <= 110) {
-    return { maxChars: 28, quoteFontSize: 42 };
+    return { maxChars: 28, quoteFontSize: 34 };
   }
   if (quoteLen <= 180) {
-    return { maxChars: 31, quoteFontSize: 38 };
+    return { maxChars: 31, quoteFontSize: 30 };
   }
-  return { maxChars: 34, quoteFontSize: 34 };
+  return { maxChars: 34, quoteFontSize: 27 };
 }
 
 export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
@@ -180,14 +162,12 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
   let { maxChars, quoteFontSize } = getTypography(cleanQuote.length);
   let lines = wrapText(cleanQuote, maxChars);
 
-  // Jika masih lebih dari 6 baris (misal banyak kata pendek), lebarkan sedikit wrap & kecilkan font.
   if (lines.length > 6) {
     maxChars += 4;
-    quoteFontSize = Math.max(30, quoteFontSize - 4);
+    quoteFontSize = Math.max(24, quoteFontSize - 3);
     lines = wrapText(cleanQuote, maxChars).slice(0, 7);
   }
 
-  // --- 1. Layer foto kiri (dengan fallback jika foto profil tidak tersedia) ---
   let leftLayer;
   if (picBuf) {
     const resizedPhoto = await sharp(picBuf)
@@ -226,7 +206,6 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
     leftLayer = await buildFallbackLeftLayer(sharp, name || handle);
   }
 
-  // --- 2. Layer teks kanan (ketebalan sedang / 500, memanfaatkan ruang lebar kanan) ---
   const displayName = (name || "Anonim").trim();
   const cleanHandle = handle
     ? handle.startsWith("@")
@@ -234,13 +213,13 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
       : `@${handle}`
     : "";
 
-  const authorFontSize = 26;
-  const handleFontSize = 20;
+  const authorFontSize = 21;
+  const handleFontSize = 16;
   const lineH = Math.round(quoteFontSize * 1.24);
   const quoteBlockH = lines.length * lineH;
 
   const extraBelow =
-    18 + authorFontSize + (cleanHandle ? 10 + handleFontSize : 0);
+    14 + authorFontSize + (cleanHandle ? 8 + handleFontSize : 0);
   const totalTextH = quoteBlockH + extraBelow;
   const startY = Math.max(
     PAD_Y + quoteFontSize * 0.85,
@@ -254,8 +233,8 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
     })
     .join("");
 
-  const authorY = startY + (lines.length - 1) * lineH + 50;
-  const handleY = authorY + 32;
+  const authorY = startY + (lines.length - 1) * lineH + 40;
+  const handleY = authorY + 26;
   const watermarkX = CARD_W - PAD_X;
   const watermarkY = CARD_H - Math.round(PAD_Y * 0.65);
 
@@ -301,13 +280,12 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
     y="${watermarkY}"
     text-anchor="end"
     font-family="DejaVu Sans, Arial, Helvetica, sans-serif"
-    font-size="16"
+    font-size="13"
     fill="#707070"
   >Make it a Quote (Dim Dev67)</text>
 </svg>`,
   );
 
-  // --- 3. Rakit kanvas final 1200x600 ---
   const compositeLayers = [
     {
       input: leftLayer,
@@ -332,7 +310,7 @@ export async function renderQuoteCard(ctx, { picBuf, name, handle, quote }) {
     },
   })
     .composite(compositeLayers)
-    .png()
+    .jpeg({ quality: 90 })
     .toBuffer();
 }
 
@@ -378,8 +356,6 @@ function parseArgs(args, msg) {
   const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
   const isQuotedMedia = Boolean(getQuotedMediaInfo(quoted));
 
-  // Kalau me-reply foto/media: ambil fotonya saja, jangan ambil caption/teks foto.
-  // Kalau me-reply pesan teks biasa dan argumen teks kosong: ambil teks pesan yang direply.
   if (!finalText && quoted && !isQuotedMedia) {
     const q = quoted.conversation || quoted.extendedTextMessage?.text || "";
     finalText = (q || "").trim();
@@ -392,8 +368,6 @@ async function quote(ctx, sock, msg, { text, customName, handle, sender }) {
   isAborted();
   const { send } = ctx;
 
-  // Prioritas foto kiri: foto dari pesan yang direply (jika ada), lalu foto profil WA,
-  // lalu fallback avatar gelap berinisial bila tidak ada foto profil.
   const quotedPicBuf = await getQuotedMediaBuffer(ctx, sock, msg).catch(
     () => null,
   );
@@ -403,7 +377,7 @@ async function quote(ctx, sock, msg, { text, customName, handle, sender }) {
   const finalName = customName || sender.name;
   const finalHandle = handle || sender.handle;
 
-  const png = await renderQuoteCard(ctx, {
+  const jpg = await renderQuoteCard(ctx, {
     picBuf,
     name: finalName,
     handle: finalHandle,
@@ -413,7 +387,7 @@ async function quote(ctx, sock, msg, { text, customName, handle, sender }) {
   await send(
     sock,
     msg.key.remoteJid,
-    { image: png, mimetype: "image/png" },
+    { image: jpg, mimetype: "image/jpeg" },
     msg,
   );
 }

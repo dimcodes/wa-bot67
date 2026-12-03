@@ -1,11 +1,7 @@
-// !aud <link>  — unduh audio MP3 (TikTok / Instagram, auto deteksi)
-// Alias lama: !ttaudio (TikTok)
-
 import path from "node:path";
 import {
   UserErr,
   AbortErr,
-  isAborted,
   tmpDir,
   dlFile,
   dlFirst,
@@ -15,9 +11,7 @@ import {
   resolveTt,
   resolveIg,
 } from "./_shared.mjs";
-import { ig } from "./vid.mjs";
 
-// Unduh audio TikTok -> MP3.
 async function ttAud(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, ff, probe, send } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh audio...");
@@ -71,7 +65,7 @@ async function ttAud(ctx, sock, msg, link, sig) {
         "-vn",
         ...(a.codec_name === "mp3"
           ? ["-c:a", "copy"]
-          : ["-c:a", "libmp3lame", "-b:a", "256k"]),
+          : ["-c:a", "libmp3lame", "-b:a", "192k"]),
         "-y",
         out,
       ]);
@@ -93,7 +87,6 @@ async function ttAud(ctx, sock, msg, link, sig) {
   }
 }
 
-// Ambil audio dari video Instagram (unduh video lalu ekstrak audio MP3).
 async function igAudio(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, ff, probe, send } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh audio Instagram...");
@@ -112,27 +105,25 @@ async function igAudio(ctx, sock, msg, link, sig) {
         );
       } else {
         const total = res.urls.length;
-        let done = 0;
-        files = await Promise.all(
-          res.urls.map(async (u, i) => {
-            const f = await dlFile(
-              u,
-              path.join(dir, `ig-${i}`),
-              { Referer: "https://www.instagram.com/" },
-              total === 1
-                ? (p) => tr.update(20 + Math.round(p * 0.6), "mengunduh")
-                : undefined,
-              sig,
+        files = [];
+        for (let i = 0; i < total; i++) {
+          const f = await dlFile(
+            res.urls[i],
+            path.join(dir, `ig-${i}`),
+            { Referer: "https://www.instagram.com/" },
+            total === 1
+              ? (p) => tr.update(20 + Math.round(p * 0.6), "mengunduh")
+              : undefined,
+            sig,
+          );
+          if (total > 1) {
+            await tr.update(
+              20 + Math.round(((i + 1) / total) * 60),
+              `${i + 1}/${total}`,
             );
-            done++;
-            if (total > 1)
-              await tr.update(
-                20 + Math.round((done / total) * 60),
-                `${done}/${total}`,
-              );
-            return f;
-          }),
-        );
+          }
+          files.push(f);
+        }
       }
 
       await tr.update(85, "konversi mp3");
@@ -152,7 +143,7 @@ async function igAudio(ctx, sock, msg, link, sig) {
           "-c:a",
           "libmp3lame",
           "-b:a",
-          "256k",
+          "192k",
           "-y",
           out,
         ]);
@@ -177,7 +168,6 @@ async function igAudio(ctx, sock, msg, link, sig) {
   }
 }
 
-// Unduh audio YouTube -> MP3.
 async function ytAud(ctx, sock, msg, link, sig) {
   const { makeTracker, dlYt, send } = ctx;
   const tr = await makeTracker(sock, msg, "Mengunduh audio YouTube...");
@@ -210,7 +200,6 @@ async function ytAud(ctx, sock, msg, link, sig) {
   }
 }
 
-// Router audio fleksibel.
 async function audHd(ctx, sock, msg, link, platform, sig) {
   if (platform === "tiktok") return ttAud(ctx, sock, msg, link, sig);
   if (platform === "instagram") return igAudio(ctx, sock, msg, link, sig);
@@ -231,7 +220,6 @@ export function register(ctx) {
         if (!link) throw new UserErr("Format: !ttaudio <link TikTok>");
         return () => ttAud(ctx, sock, msg, link, sig);
       }
-      // !aud fleksibel: deteksi platform dari link.
       const det = await detectLink(args, sig);
       if (!det) throw new UserErr("Format: !aud <link TikTok/Instagram>");
       return () => audHd(ctx, sock, msg, det.link, det.platform, sig);

@@ -1,13 +1,9 @@
-// !dimactive / !dimoff / !stopall — kontrol bot di grup & hentikan proses.
-
 export const commands = ["!dimactive", "!dimoff", "!stopall"];
 
 export function register(ctx) {
   const { reply } = ctx;
   return {
     commands,
-    // Kontrol ditangani langsung di handle (bukan prep), karena perlu
-    // akses ke status grup & job pool.
     async prep() {
       return null;
     },

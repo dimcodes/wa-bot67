@@ -1,6 +1,3 @@
-// Utilitas bersama: error, fetch, download primitives, ffmpeg helpers,
-// dan context yang dipakai semua modul command.
-
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -29,20 +26,31 @@ export const MAX_INLINE_VID = 64 * 1024 * 1024;
 export const MAX_ALBUM = 10;
 export const MAX_BRAT_LEN = 200;
 export const MAX_BRAT_LINES = 10;
-export const MAX_FRAMES = 300;
+export const MAX_FRAMES = 240;
 export const MAX_AUD_SEC = 60;
 export const API_MS = 8_000;
 export const MEDIA_MS = 45_000;
 export const XCODE_MS = 180_000;
 
-export const MAX_RUN = 4;
-export const MAX_Q = 20;
+export const MAX_RUN = 2;
+export const MAX_Q = 8;
+const MAX_EM_CACHE = 100;
+const STREAM_HWM = 256 * 1024;
 
 export const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 export const emCache = new Map();
 export const GROUPS_FILE = path.resolve("active-groups.json");
+
+function cacheEmoji(key, val) {
+  if (emCache.has(key)) emCache.delete(key);
+  emCache.set(key, val);
+  while (emCache.size > MAX_EM_CACHE) {
+    const oldest = emCache.keys().next().value;
+    emCache.delete(oldest);
+  }
+}
 
 export class UserErr extends Error {
   constructor(msg, opts) {
@@ -105,7 +113,6 @@ export function linkSignal(sig) {
   return ac;
 }
 
-// Pool slot sederhana (dipakai lewat closure dari registry).
 export function makeSlot() {
   let active = 0;
   const q = [];
@@ -352,7 +359,7 @@ export async function dlFile(link, outFile, extra = {}, onProg, sig) {
       continue;
     }
     if (!res.ok || !res.body) {
-      await res.body.cancel();
+      await res.body?.cancel();
       throw new Error(`HTTP ${res.status}`);
     }
 
@@ -366,9 +373,7 @@ export async function dlFile(link, outFile, extra = {}, onProg, sig) {
     let size = 0;
     let lastPct = -1;
     const lim = new Transform({
-      // Buffer besar agar throughput maksimal pada koneksi cepat —
-      // stream tidak sering stalled menunggu backpressure write disk.
-      highWaterMark: 4 * 1024 * 1024,
+      highWaterMark: STREAM_HWM,
       transform(chunk, _enc, cb) {
         if (sig?.aborted) return cb(new AbortErr());
         size += chunk.length;
@@ -387,9 +392,9 @@ export async function dlFile(link, outFile, extra = {}, onProg, sig) {
       },
     });
     await pipeline(
-      Readable.fromWeb(res.body, { highWaterMark: 4 * 1024 * 1024 }),
+      Readable.fromWeb(res.body, { highWaterMark: STREAM_HWM }),
       lim,
-      createWriteStream(outFile, { highWaterMark: 4 * 1024 * 1024 }),
+      createWriteStream(outFile, { highWaterMark: STREAM_HWM }),
     );
     if (!size) throw new Error("File kosong");
     if (onProg) onProg(100, size, total || size);
@@ -460,7 +465,6 @@ export async function parseUrl(args, domain, sig) {
   return u.href;
 }
 
-// Deteksi platform dari link tanpa harus tahu domain sebelumnya.
 const TT_HOSTS = /^(vm|vt|t|www|m)\.tiktok\.com$|^tiktok\.com$/i;
 const IG_HOSTS = /^(www\.)?instagram\.com$|^ig\.me$|^instagr\.bam$/i;
 const YT_HOSTS = /^(www\.|m\.)?(youtube\.com|youtu\.be|music\.youtube\.com)$/i;
@@ -475,8 +479,6 @@ export async function detectLink(args, sig) {
     return null;
   }
   u.protocol = "https:";
-  // YouTube: deteksi dulu dari host mentah agar tidak ikut expand (lambat).
-  // Link youtu.be langsung valid; youtube.com/watch juga.
   const rawHost = u.hostname.toLowerCase();
   if (YT_HOSTS.test(rawHost)) return { link: u.href, platform: "youtube" };
   const exp = await expandLink(u.href, sig);
@@ -502,8 +504,6 @@ export function progBar(pct) {
   const fill = Math.round((pct / 100) * 10);
   return `[${"█".repeat(fill)}${"░".repeat(10 - fill)}] ${pct}%`;
 }
-
-// ----- Resolver API (TikTok & Instagram) -----
 
 export async function ttViaTikwmPost(link, sig) {
   const form = new URLSearchParams({
@@ -675,11 +675,6 @@ export async function pickFirst(tasks, sig) {
   return { val: null, errs };
 }
 
-// Jalankan SEMUA task resolver secara paralel, ambil yang pertama berhasil.
-// Berbeda dari pickFirst (sekuensial & lambat): semua API dipanggil bersamaan
-// sehingga resolve TikTok/Instagram jauh lebih cepat — mirror tercepat menang.
-// Task yang kalah tetap selesai sendiri (hanya panggilan API kecil, tanpa I/O
-// file), jadi tidak boros RAM.
 export async function raceFirst(tasks, sig) {
   isAborted(sig);
   const errs = [];
@@ -691,10 +686,9 @@ export async function raceFirst(tasks, sig) {
     } catch (e) {
       if (e instanceof AbortErr || sig?.aborted) throw new AbortErr();
       errs.push(`${name}: ${e.message}`);
-      throw e; // tolak agar Promise.any beralih ke task lain
+      throw e;
     }
   });
-  // Cegah unhandled-rejection dari pemenang yang sudah diputuskan.
   promises.forEach((p) => p.catch(() => {}));
   try {
     const r = await Promise.any(promises);
@@ -890,8 +884,6 @@ export async function resolveIg(link, sig) {
   return { urls: [], ytDlp: true, errs };
 }
 
-// ----- Helper emoji & brat (shared) -----
-
 export function emCode(em, keepFe0f = false) {
   return [...em]
     .map((c) => c.codePointAt(0)?.toString(16))
@@ -921,13 +913,13 @@ export async function getIosEmoji(em) {
       if (!res.ok) continue;
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > 64 && buf.subarray(1, 4).toString("ascii") === "PNG") {
-        emCache.set(h1, buf);
+        cacheEmoji(h1, buf);
         return buf;
       }
     } catch {}
   }
 
-  emCache.set(h1, null);
+  cacheEmoji(h1, null);
   return null;
 }
 
@@ -972,11 +964,6 @@ export function bratSize(text) {
   if (n <= 60) return 36;
   return 28;
 }
-
-// ----- Context factory -----
-// Membuat objek context berisi helper yang butuh config (ffmpegPath,
-// ffprobePath, runBinary, sock helpers, tracker, dlYt, probe, waVid, dll).
-// Dipakai semua modul command.
 
 export function createSharedContext({
   send,
@@ -1024,7 +1011,7 @@ export function createSharedContext({
       const txt = `${label}${note ? ` (${note})` : ""}\n${progBar(pct)}`;
       if (txt === lastText) return;
       const now = Date.now();
-      if (pct < 100 && now - lastEdit < 450) return;
+      if (pct < 100 && now - lastEdit < 600) return;
       lastEdit = now;
       lastText = txt;
       if (init?.key) {
@@ -1104,11 +1091,8 @@ export function createSharedContext({
       "--no-playlist",
       "--no-warnings",
       "--no-part",
-      // Paralelisme tinggi untuk memanfaatkan bandwidth besar:
-      // unduh banyak fragmen DASH sekaligus + coba ulang fragmen gagal.
-      // (Hanya berdampak untuk sumber terfragmen seperti YouTube/DASH.)
       "--concurrent-fragments",
-      "8",
+      "4",
       "--fragment-retries",
       "5",
       "--retries",
@@ -1123,14 +1107,11 @@ export function createSharedContext({
 
     if (audioOnly) {
       await runYt(
-        [...base, "-x", "--audio-format", "mp3", "--audio-quality", "0"],
+        [...base, "-x", "--audio-format", "mp3", "--audio-quality", "2"],
         onProg,
         sig,
       );
     } else {
-      // Untuk YouTube (opts.maxHeight), batasi resolusi supaya tidak
-      // mengunduh 4K (boros RAM/kuota & melebihi limit WA 100 MB).
-      // Format: video terbaik <= maxHeight + audio terbaik, gabung mp4.
       const heightFilter = opts.maxHeight
         ? `bv*[height<=${opts.maxHeight}]+ba/b[height<=${opts.maxHeight}]`
         : "bv*+ba/b";
@@ -1187,8 +1168,8 @@ export function createSharedContext({
     const a = st.find((s) => s.codec_type === "audio");
     if (!v) throw new UserErr("File bukan video.");
 
-    const vOk = v.codec_name === "h264" && /^yuvj?420p$/.test(v.pix_fmt);
-    const aOk = !a || a.codec_name === "aac";
+    const vOk = v.codec_name === "h264";
+    const aOk = !a || a.codec_name === "aac" || a.codec_name === "mp3";
     if (vOk && aOk) return file;
 
     const out = path.join(dir, `wa-${idx}.mp4`);
@@ -1209,16 +1190,13 @@ export function createSharedContext({
             "-preset",
             "ultrafast",
             "-crf",
-            "22",
+            "18",
             "-pix_fmt",
             "yuv420p",
             "-vf",
             "pad=ceil(iw/2)*2:ceil(ih/2)*2",
           ]),
-      "-c:a",
-      "aac",
-      "-b:a",
-      "160k",
+      ...(aOk ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]),
       "-movflags",
       "+faststart",
       "-y",
@@ -1245,8 +1223,11 @@ export function createSharedContext({
         ],
         20_000,
       );
-      return (await readFile(out)).toString("base64");
+      const b64 = (await readFile(out)).toString("base64");
+      await rm(out, { force: true }).catch(() => {});
+      return b64;
     } catch {
+      await rm(out, { force: true }).catch(() => {});
       return "";
     }
   }
@@ -1275,7 +1256,6 @@ export function createSharedContext({
   const sendImg = (sock, msg, file, mimetype) =>
     send(sock, msg.key.remoteJid, { image: { url: file }, mimetype }, msg);
 
-  // Helper shared untuk cari stiker (dipakai toimg/tovid).
   function unwrapQuoted(raw) {
     let cur = normalizeMessageContent(raw);
     if (!cur) return null;
@@ -1337,7 +1317,7 @@ export function createSharedContext({
 
   async function decodeStk(buf, { still = false } = {}) {
     const sharp = await getSharp();
-    const opts = { animated: true, limitInputPixels: 512 * 512 * 700 };
+    const opts = { animated: true, limitInputPixels: 512 * 512 * 120 };
     const meta = await sharp(buf, opts).metadata();
     const frames = meta.pages || 1;
     const w = meta.width;
@@ -1370,7 +1350,7 @@ export function createSharedContext({
       },
     );
     let errTxt = "";
-    ch.stderr.on("data", (d) => (errTxt = (errTxt + d).slice(-2000)));
+    ch.stderr.on("data", (d) => (errTxt = (errTxt + d).slice(-1000)));
     ch.stdin.on("error", () => {});
     const tm = setTimeout(() => ch.kill("SIGKILL"), XCODE_MS);
     const onAbort = () => ch.kill("SIGKILL");
@@ -1416,7 +1396,6 @@ export function createSharedContext({
   }
 
   return {
-    // config
     send,
     reply,
     react,
@@ -1429,7 +1408,6 @@ export function createSharedContext({
     ffmpegPath,
     ffprobePath,
     slot,
-    // helpers
     getSharp,
     makeTracker,
     ff,

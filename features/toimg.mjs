@@ -1,5 +1,3 @@
-// !toimg  — ubah stiker diam jadi foto (reply stiker)
-
 import { UserErr, isAborted } from "./_shared.mjs";
 
 async function toImg(ctx, sock, msg, src, sig) {
@@ -7,12 +5,14 @@ async function toImg(ctx, sock, msg, src, sig) {
   isAborted(sig);
   const buf = await retryDownload(() => downloadStickerSource(src.sticker));
   isAborted(sig);
-  const { sharp, rgba, w, h } = await decodeStk(buf, { still: true });
+  let { sharp, rgba, w, h } = await decodeStk(buf, { still: true });
+  const crop = bounds(rgba, w, h, 1);
   const img = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
-    .extract(bounds(rgba, w, h, 1))
+    .extract(crop)
     .flatten({ background: "#ffffff" })
-    .jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
+    .jpeg({ quality: 85 })
     .toBuffer();
+  rgba = null;
   await send(
     sock,
     msg.key.remoteJid,
